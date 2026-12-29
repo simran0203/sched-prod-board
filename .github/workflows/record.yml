@@ -1,0 +1,42 @@
+# Records the deployed board in use and attaches the video to a release of this repo.
+name: record
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: The deployed board (https)
+        required: true
+      sha:
+        description: The build the board must show
+        required: true
+      tag:
+        description: Release tag for the recording
+        required: true
+permissions:
+  contents: write
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+          sudo apt-get install -y ffmpeg
+      - name: Record
+        env:
+          BOARD_URL: ${{ inputs.url }}
+          SHA: ${{ inputs.sha }}
+        run: |
+          node scripts/record.mjs "$BOARD_URL" "$SHA" out
+          ffmpeg -v error -i out/board.webm -c:v libx264 -pix_fmt yuv420p -movflags +faststart out/board.mp4
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
+          TAG: ${{ inputs.tag }}
+        run: gh release create "$TAG" out/board.mp4 out/events.json --target "$SHA" --title "Recording $TAG" --notes "The board in use, build $SHA."
