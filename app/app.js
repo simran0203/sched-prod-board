@@ -16,12 +16,44 @@ function cell(tag, className, text) {
   return el;
 }
 
-function ackButton(id) {
+/**
+ * Asks before an ack goes out, and names the incident (R2). Resolves true only on Confirm.
+ * A modal dialog keeps its place, so rows that move behind it cannot change what it asks about.
+ */
+function confirmAck({ id, severity, service, region, summary }) {
+  return new Promise((resolve) => {
+    const dialog = cell('dialog', 'confirm', '');
+    dialog.dataset.testid = 'confirm';
+    const title = cell('h2', '', `Ack ${id}?`);
+    title.id = 'confirm-title';
+    dialog.setAttribute('aria-labelledby', title.id);
+    const cancel = cell('button', 'ack', 'Cancel');
+    cancel.dataset.testid = 'confirm-cancel';
+    const yes = cell('button', 'ack primary', `Ack ${id}`);
+    yes.dataset.testid = 'confirm-ack';
+    for (const button of [cancel, yes]) button.type = 'button';
+    cancel.addEventListener('click', () => dialog.close());
+    yes.addEventListener('click', () => dialog.close('ack'));
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      resolve(dialog.returnValue === 'ack');
+    });
+    const actions = cell('div', 'actions', '');
+    actions.append(cancel, yes); // Cancel comes first, so it has the focus: a second Enter sends nothing.
+    dialog.append(title, cell('p', '', `${severity} · ${service} · ${region} · ${summary}`), actions);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+function ackButton(incident) {
+  const { id } = incident;
   const button = cell('button', 'ack', 'Ack');
   button.type = 'button';
   button.dataset.testid = 'ack';
   button.setAttribute('aria-label', `Ack ${id}`);
   button.addEventListener('click', async () => {
+    if (!(await confirmAck(incident))) return;
     button.disabled = true;
     try {
       await ack(id);
@@ -49,7 +81,7 @@ function createRow(incident) {
     cell('span', 'sev', incident.severity),
     cell('span', 'what', `${incident.service} · ${incident.region} · ${incident.summary}`),
     time,
-    ackButton(incident.id),
+    ackButton(incident),
   );
   return li;
 }

@@ -23,3 +23,12 @@ footer { color: #777; font-size: 13px; }
   .row { grid-template-columns: auto auto 1fr auto; padding: 10px 12px; }
   .row .what { grid-column: 1 / -1; order: 1; }
 }
+.confirm { width: min(440px, calc(100vw - 48px)); box-sizing: border-box; padding: 20px 24px; border: 1px solid #1d1d1f; border-radius: 10px; color: inherit; }
+.confirm::backdrop { background: rgb(0 0 0 / 0.25); }
+.confirm h2 { margin: 0; font-size: 20px; }
+.confirm p { margin: 8px 0 20px; color: #444; }
+.confirm .actions { display: flex; justify-content: flex-end; gap: 12px; }
+.confirm .ack { min-height: 40px; }
+.confirm .ack:focus-visible { outline: 3px solid #7aa7ff; outline-offset: 2px; }
+.confirm .ack:focus-visible:not(.primary) { background: #fff; color: inherit; }
+.confirm .primary { background: #1d1d1f; color: #fff; }

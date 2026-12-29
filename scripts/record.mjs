@@ -39,11 +39,15 @@ await page.addInitScript((start) => {
   addEventListener('DOMContentLoaded', () => {
     const box = document.createElement('div');
     box.style.cssText =
-      'position:fixed;right:16px;top:12px;z-index:9;pointer-events:none;background:#1d1d1f;color:#fff;font:15px ui-monospace,monospace;padding:8px 12px;border-radius:6px;text-align:right;white-space:pre';
+      'position:fixed;inset:12px 16px auto auto;margin:0;border:0;z-index:9;pointer-events:none;background:#1d1d1f;color:#fff;font:15px ui-monospace,monospace;padding:8px 12px;border-radius:6px;text-align:right;white-space:pre';
     const dot = document.createElement('div');
     dot.style.cssText =
-      'position:fixed;left:-40px;top:0;z-index:9;pointer-events:none;width:18px;height:18px;margin:-9px;border-radius:50%;background:#d0006f99;border:2px solid #d0006f';
+      'position:fixed;inset:0 auto auto -40px;box-sizing:border-box;padding:0;z-index:9;pointer-events:none;width:22px;height:22px;margin:-11px;border-radius:50%;background:#d0006f99;border:2px solid #d0006f';
     document.body.append(box, dot);
+    // Drawn above the confirm, which is a modal dialog: the top layer shows the latest popover on top.
+    const lift = () => { for (const el of [box, dot]) { el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); } };
+    lift();
+    new MutationObserver((r) => { if (r.some((m) => [...m.addedNodes].some((n) => n.nodeName === 'DIALOG'))) lift(); }).observe(document.body, { childList: true });
     window.__say = '';
     const tick = () => {
       const s = Math.floor((Date.now() - start) / 1000);
@@ -70,48 +74,84 @@ const before = await ids();
 await page.waitForFunction((n) => document.querySelectorAll('[data-testid="incident-row"]').length >= n, before.length + 2, { timeout: 60000 });
 log({ flow: 'watch-board', arrived: (await ids()).filter((id) => !before.includes(id)) });
 
-/** Aims at a row, presses the mouse where its Ack button was, and reports what the board acked. */
-async function ackAt(aimed, beforePress) {
+const visibleText = async (id) => ((await page.getByTestId(id).count()) ? page.getByTestId(id).innerText() : null);
+const pointAt = async (locator) => {
+  const box = await locator.boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 20 });
+};
+const press = async () => {
+  await page.mouse.down();
+  await page.mouse.up();
+};
+const rowAck = (id) => page.locator(`[data-id="${id}"]`).getByTestId('ack');
+
+/** Picks a row, reads which incident the confirm names, and confirms only when it is the one picked. */
+async function ackLikeAPerson(aimed, beforePress) {
   const had = acks.length;
   const aimedAt = clock();
   await say(`aim: ${aimed}`);
-  const box = await page.locator(`[data-id="${aimed}"]`).getByTestId('ack').boundingBox();
-  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 20 });
+  await pointAt(rowAck(aimed));
   await beforePress();
-  await page.mouse.down();
-  await page.mouse.up();
-  const pressedAt = clock();
+  await press();
+  let caught = null;
+  for (let tries = 0; tries < 3; tries += 1) {
+    await page.waitForTimeout(400);
+    const asked = (await visibleText('confirm'))?.match(/INC-\d+/)?.[0] ?? null;
+    await say(`aim: ${aimed}\nconfirm asks: ${asked}`);
+    log({ flow: 'ack-incident', aimed, aimedAt, confirmNames: asked, acksSent: acks.length - had });
+    await page.waitForTimeout(asked === aimed ? 1500 : 4000); // read it
+    if (asked === aimed) {
+      await pointAt(page.getByTestId('confirm-ack'));
+      await page.waitForTimeout(400);
+      await press();
+      break;
+    }
+    if (asked) {
+      caught = asked;
+      await pointAt(page.getByTestId('confirm-cancel'));
+      await page.waitForTimeout(400);
+      await press();
+      await page.waitForTimeout(800);
+    }
+    await pointAt(rowAck(aimed));
+    await page.waitForTimeout(200);
+    await press();
+  }
   await page.waitForTimeout(900);
   const got = acks[had];
   await say(`aim: ${aimed}\nacked: ${got?.id ?? 'none'}`);
-  log({ flow: 'ack-incident', aimed, aimedAt, pressedAt, acked: got?.id ?? null, ackedAt: got?.ackedAt, receipt: got?.receipt, hit: got?.id === aimed });
+  log({ flow: 'ack-incident', aimed, caught, acked: got?.id ?? null, ackedAt: got?.ackedAt, receipt: got?.receipt, hit: got?.id === aimed });
+  await page.waitForTimeout(2000);
 }
 
-// Three acks while the list stands still: right after a new incident, so the next one is seconds away.
 const top = () => page.evaluate(() => document.querySelector('[data-testid="incident-row"]').dataset.id);
 const nextArrival = async () => {
   const now = await top();
   await page.waitForFunction((id) => document.querySelector('[data-testid="incident-row"]').dataset.id !== id, now, { polling: 'raf' });
 };
-for (let n = 0; n < 3; n += 1) {
+
+// One ack while the list stands still.
+await say('');
+await nextArrival();
+await ackLikeAPerson(await top(), () => page.waitForTimeout(AIM_MS));
+
+// Two acks while the list moves, as in the step-1 recording: the pointer rests on a row's Ack button, a new
+// incident arrives, and the press lands 150 ms later, on the row that is there now.
+for (let n = 0; n < 2; n += 1) {
   await say('');
   await nextArrival();
-  await ackAt(await top(), () => page.waitForTimeout(AIM_MS));
+  await page.waitForTimeout(1000);
+  const aimed = await page.evaluate(() => {
+    const rows = [...document.querySelectorAll('[data-testid="incident-row"]')];
+    const open = (r) => r?.querySelector('[data-testid="ack"]');
+    return rows.find((r, i) => i > 0 && open(r) && open(rows[i - 1])).dataset.id;
+  });
+  await ackLikeAPerson(aimed, async () => {
+    await nextArrival();
+    await page.waitForTimeout(150);
+  });
 }
-
-// One ack while the list moves: the pointer rests on a row's Ack button, a new incident arrives, and the
-// press lands 150 ms later. A person who has already decided to press cannot stop in that time.
-await page.waitForTimeout(1500);
-const aimed = await page.evaluate(() => {
-  const rows = [...document.querySelectorAll('[data-testid="incident-row"]')];
-  const open = (r) => r?.querySelector('[data-testid="ack"]');
-  return rows.find((r, i) => i > 0 && open(r) && open(rows[i - 1])).dataset.id;
-});
-await ackAt(aimed, async () => {
-  await nextArrival();
-  await page.waitForTimeout(150);
-});
-await page.waitForTimeout(6000);
+await page.waitForTimeout(2000);
 log({ flow: 'end', acks: acks.length });
 await context.close();
 await page.video().saveAs(`${out}/board.webm`);
